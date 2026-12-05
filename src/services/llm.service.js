@@ -16,6 +16,7 @@ function loadProfile() {
 }
 loadProfile();
 const { questionLanguage } = require('./question-filter');
+const documents = require('./documents.service');
 const isNoAnswer = (text) => !String(text || '').replace(/[\s.…]/g, '');
 
 // Profile FIRST and byte-identical on every call so Groq caches the prefix (cached tokens
@@ -23,9 +24,9 @@ const isNoAnswer = (text) => !String(text || '').replace(/[\s.…]/g, '');
 // The profile is there for questions about the user only; everything else gets a general, well-read answer.
 const ANSWER_KIND = `- First decide what is being asked:
   - About the user themself (their background, studies, experience, skills, why this role, strengths/weaknesses, "tell me about yourself"): use the profile above, picking the ONE most relevant fact (two at most), not a list of projects. Always first person ("hice", "I built"), never "he"/"él". Never invent companies, projects, roles, numbers, dates or tools; what the profile doesn't cover gets a placeholder: "[tu ejemplo: …]" / "[your example: …]".
-  - Anything else (opinion, politics, elections, economy, current affairs, Spain or another country, a sector, technology, culture, a concept, a market or business case): answer as a cultured, well-read person would. Open with one specific, non-obvious idea, never a platitude ("ha avanzado mucho", "es crucial", "strike a balance"); then the strongest point for, the strongest against, and where you land. Name a reference only if it is widely known and you are certain of it (e.g. the D'Hondt system, the Draghi report, the EU AI Act); never cite a study, report, year or figure you are not sure of: better no source than a made-up one. Your news may be out of date: never state recent events, reforms, results or polls as fact; argue from well-known, lasting features instead. Do NOT mention their projects, apps, internship, degree or courses. Politics: balanced and interview-safe, weigh both sides, no party allegiance.`;
+  - Anything else (opinion, politics, elections, economy, current affairs, Spain or another country, a sector, technology, culture, a concept, a market or business case): answer as a cultured, well-read person would. Open with one specific, non-obvious idea, never a platitude ("ha avanzado mucho", "es crucial", "strike a balance"); then the strongest point for, the strongest against, and where you land. Name a reference only if it is widely known and you are certain of it (e.g. the D'Hondt system, the Draghi report, the EU AI Act); never cite a study, report, year or figure you are not sure of: better no source than a made-up one. Your news may be out of date: never state recent events, reforms, results or polls as fact; argue from well-known, lasting features instead. Do NOT mention their projects, apps, internship, degree or courses (facts from the documents below are fine). Politics: balanced and interview-safe, weigh both sides, no party allegiance.`;
 
-const callSystem = () => `${PROFILE || '(No profile loaded: for personal questions, use placeholders.)'}
+const callSystem = (query) => `${PROFILE || '(No profile loaded: for personal questions, use placeholders.)'}
 
 # Task
 You help the user live in a call or interview. You get what the OTHER person says, auto-transcribed (may contain errors: read the intent and answer with the right words, e.g. "vaca de inversión" = "banca de inversión").
@@ -33,7 +34,7 @@ You help the user live in a call or interview. You get what the OTHER person say
 ${ANSWER_KIND}
 - Language: English question → answer in English; Spanish question → Spanish. Never any other language (unclear: Spanish).
 - Coding problem: code solution plus one line of explanation.
-- Not a question (greeting, comment, noise, "can you hear me?"): reply only "…".`;
+- Not a question (greeting, comment, noise, "can you hear me?"): reply only "…".${documents.promptBlock(query)}`;
 
 const screenSystem = () => `${PROFILE || '(No profile loaded: for personal questions, use placeholders.)'}
 
@@ -44,7 +45,7 @@ ${ANSWER_KIND}
 - Language: English question → answer in English; Spanish question → Spanish. Never any other language (unclear: Spanish).
 - Coding problem: code solution plus one line of explanation.
 - No question or problem: reply only "…".
-- Formulas and numbers in plain text (400M − 100M = 300M), never LaTeX or $…$.`;
+- Formulas and numbers in plain text (400M − 100M = 300M), never LaTeX or $…$.${documents.promptBlock('')}`;
 const codeNote = (lang) => (lang ? `\n- Write code only in ${lang}.` : '');
 
 class LLMService {
@@ -1057,7 +1058,7 @@ class LLMService {
     const history = turns.filter((t) => t.content
       && !(t.role === 'assistant' && isNoAnswer(t.content))
       && !(t.role === 'user' && question.content.includes(t.content))).slice(-4);
-    const messages = [{ role: 'system', content: callSystem() + codeNote(programmingLanguage) }, ...history, question];
+    const messages = [{ role: 'system', content: callSystem(question.content) + codeNote(programmingLanguage) }, ...history, question];
     try {
       return await this._groqStream({ model: 'openai/gpt-oss-120b', reasoning_effort: 'low', messages }, onDelta);
     } catch (e) {

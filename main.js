@@ -846,6 +846,19 @@ class ApplicationController {
       const r = await dialog.showOpenDialog({ properties: ["openFile"], filters: [{ name: "Profile", extensions: ["md", "txt"] }] });
       return r.canceled || !r.filePaths[0] ? null : fs.readFileSync(r.filePaths[0], "utf8");
     });
+    // ··· menu / drop on the panel: documents for this call (<userData>/documents), sent with every answer
+    const documents = require("./src/services/documents.service");
+    ipcMain.handle("docs-list", () => documents.summary());
+    ipcMain.handle("docs-pick", async () => {
+      const { dialog } = require("electron");
+      const r = await dialog.showOpenDialog({ properties: ["openFile", "multiSelections"], filters: [{ name: "Documents", extensions: documents.EXTENSIONS }] });
+      return r.canceled ? { added: [], errors: [] } : documents.addFiles(r.filePaths);
+    });
+    ipcMain.handle("docs-add-paths", (_event, paths) => documents.addFiles((paths || []).filter(Boolean)));
+    ipcMain.handle("docs-add-text", (_event, text) => {
+      try { return { added: [documents.addText(text)], errors: [] }; } catch (e) { return { added: [], errors: [e.message] }; }
+    });
+    ipcMain.handle("docs-remove", (_event, name) => documents.remove(String(name || "")));
     ipcMain.handle("get-settings", () => {
       return this.getSettings();
     });

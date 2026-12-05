@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 
 // Expose protected methods that allow the renderer process to use
 // the ipcRenderer without exposing the entire object
@@ -46,6 +46,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveProfile: (text) => ipcRenderer.invoke('save-profile', text),
   pickProfileFile: () => ipcRenderer.invoke('pick-profile-file'),
   openSetup: (screen) => ipcRenderer.invoke('open-setup', screen),
+  listDocs: () => ipcRenderer.invoke('docs-list'),
+  pickDocs: () => ipcRenderer.invoke('docs-pick'),
+  addDocFiles: (files) => ipcRenderer.invoke('docs-add-paths', (files || []).map((f) => webUtils.getPathForFile(f))),
+  addDocText: (text) => ipcRenderer.invoke('docs-add-text', text),
+  removeDoc: (name) => ipcRenderer.invoke('docs-remove', name),
   getSetupScreen: () => ipcRenderer.invoke('get-setup-screen'),
   saveSettings: (settings) => ipcRenderer.invoke('save-settings', settings),
 

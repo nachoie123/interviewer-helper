@@ -258,7 +258,7 @@ class MainWindowUI {
                 : card.offsetHeight;
             let height = bar.offsetHeight + cardHeight;
             if (this.shortcutsPopover && this.shortcutsPopover.classList.contains('is-open')) {
-                height = Math.max(height, this.shortcutsPopover.offsetTop + this.shortcutsPopover.offsetHeight + 8);
+                height = Math.max(height, this.shortcutsPopover.offsetTop + this.shortcutsPopover.scrollHeight + 8); // scrollHeight: its full length, even while it scrolls
             }
             window.electronAPI.resizeWindow(Math.ceil(bar.getBoundingClientRect().width), height);
         });
@@ -351,6 +351,62 @@ class MainWindowUI {
             if (this.shortcutsPopover) this.shortcutsPopover.addEventListener('mouseenter', refreshSetup);
             window.electronAPI.onSpeechAvailability(refreshSetup); // sent right after a new key is saved
             refreshSetup();
+        }
+        // ··· menu + drop on the panel: documents for this call, sent with every answer (documents.service.js)
+        const docsRow = document.getElementById('docsRow');
+        const docsList = document.getElementById('docsList');
+        if (docsRow && docsList && window.electronAPI && window.electronAPI.listDocs) {
+            const refreshDocs = () => window.electronAPI.listDocs().then((docs) => {
+                const total = docs.reduce((n, d) => n + d.words, 0);
+                docsRow.querySelector('small').textContent = docs.length
+                    ? `${docs.length} ${docs.length === 1 ? 'file' : 'files'} · ${total.toLocaleString('en')} words`
+                    : 'None: add a job post, a case, notes…';
+                docsList.replaceChildren(...docs.map((d) => {
+                    const item = document.createElement('div');
+                    item.className = 'doc-item';
+                    const name = document.createElement('span');
+                    name.textContent = d.name;
+                    name.title = d.name;
+                    const size = document.createElement('small');
+                    size.textContent = `${d.words.toLocaleString('en')} words`;
+                    name.append(size);
+                    const x = document.createElement('button');
+                    x.type = 'button';
+                    x.className = 'doc-x';
+                    x.textContent = '×';
+                    x.title = `Remove ${d.name}`;
+                    x.addEventListener('click', (e) => { e.stopPropagation(); window.electronAPI.removeDoc(d.name).then(refreshDocs); });
+                    item.append(name, x);
+                    return item;
+                }));
+                this.resizeWindowToContent();
+            }).catch(() => {});
+            // What happened, for a few seconds on the card ("Added job-post.pdf" or why it failed)
+            const report = (r) => {
+                refreshDocs();
+                const label = document.getElementById('stageLabel');
+                if (!label || !r || !(r.added.length || r.errors.length)) return;
+                const before = label.textContent;
+                label.textContent = r.errors.length ? r.errors.join(' · ') : `Added ${r.added.join(', ')}: answers will use ${r.added.length > 1 ? "them" : "it"}`;
+                setTimeout(() => { if (label.textContent !== before) label.textContent = before; }, 4000);
+                this.resizeWindowToContent();
+            };
+            docsRow.addEventListener('click', (e) => { e.stopPropagation(); window.electronAPI.pickDocs().then(report); });
+            let dragDepth = 0;
+            document.addEventListener('dragenter', (e) => { e.preventDefault(); dragDepth++; document.body.classList.add('drop-target'); });
+            document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('drop-target'); } });
+            document.addEventListener('dragover', (e) => e.preventDefault());
+            document.addEventListener('drop', (e) => {
+                e.preventDefault();
+                dragDepth = 0;
+                document.body.classList.remove('drop-target');
+                const files = e.dataTransfer.files;
+                const text = e.dataTransfer.getData('text/plain');
+                if (files.length) window.electronAPI.addDocFiles(Array.from(files)).then(report); // a FileList arrives empty across the bridge
+                else if (text.trim()) window.electronAPI.addDocText(text).then(report);
+            });
+            if (this.infoButton) this.infoButton.addEventListener('mouseenter', refreshDocs);
+            refreshDocs();
         }
         const quitRow = document.getElementById('quitRow');
         if (quitRow && window.electronAPI) quitRow.addEventListener('click', () => window.electronAPI.quit());
