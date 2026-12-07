@@ -805,7 +805,9 @@ class MainWindowUI {
         try {
             this._stopRendererAudioCapture();
 
-            const stream = await navigator.mediaDevices.getUserMedia({
+            // Chromium's audio process can hang (seen with a flaky iPhone mic in the device list):
+            // then getUserMedia never returns, so give it 5 s and recover below.
+            const stream = await Promise.race([navigator.mediaDevices.getUserMedia({
                 audio: {
                     // Off: echo cancellation erases whatever the Mac's speakers play,
                     // i.e. the other person's voice on a Zoom/FaceTime call.
@@ -814,8 +816,15 @@ class MainWindowUI {
                     autoGainControl: true,
                     sampleRate: { ideal: 16000 }
                 }
-            });
+            }), new Promise((_, reject) => setTimeout(() => reject(new Error('microphone did not open in 5 s')), 5000))]);
             this._mediaStream = stream;
+            // Watchdog: a mic that dies keeps "Listening" on screen with nothing coming in.
+            // A real mic is never exact zeros for 4 s, so silence that perfect = stalled.
+            this._lastSound = Date.now();
+            stream.getAudioTracks()[0].onended = () => this._micStalled('track ended');
+            this._micWatch = setInterval(() => {
+                if (this.isRecording && Date.now() - this._lastSound > 4000) this._micStalled('no audio for 4 s');
+            }, 1000);
 
             const audioContext = new (window.AudioContext || window.webkitAudioContext)({
                 sampleRate: 16000
@@ -832,6 +841,7 @@ class MainWindowUI {
                     return;
                 }
                 const inputData = event.inputBuffer.getChannelData(0);
+                if (inputData.some((x) => x !== 0)) this._lastSound = Date.now();
                 const pcm16 = new Int16Array(inputData.length);
                 for (let i = 0; i < inputData.length; i++) {
                     const s = Math.max(-1, Math.min(1, inputData[i]));
@@ -849,6 +859,7 @@ class MainWindowUI {
                 component: 'MainWindowUI',
                 error: error.message
             });
+            if (/did not open/.test(error.message)) return this._micStalled(error.message);
             // Notify main process so it can stop the recording state
             try {
                 await window.electronAPI.stopSpeechRecognition();
@@ -856,7 +867,23 @@ class MainWindowUI {
         }
     }
 
+    // Restart Chromium's audio process (main kills it, it comes back by itself) and reopen the mic.
+    // At most once every 10 s so a mic that is really gone doesn't loop.
+    async _micStalled(reason) {
+        if (this._micRecovering || Date.now() - (this._micRecoveredAt || 0) < 10000) return;
+        this._micRecovering = true;
+        logger.warn('Microphone stalled, restarting audio', { component: 'MainWindowUI', reason });
+        this._stopRendererAudioCapture();
+        try { await window.electronAPI.resetAudio(reason); } catch (_) { /* old main */ }
+        await new Promise((r) => setTimeout(r, 800));
+        this._micRecovering = false;
+        this._micRecoveredAt = Date.now();
+        if (this.isRecording) this._startRendererAudioCapture();
+    }
+
     _stopRendererAudioCapture() {
+        clearInterval(this._micWatch);
+        this._micWatch = null;
         try {
             if (this._scriptNode) {
                 this._scriptNode.disconnect();
@@ -864,6 +891,7 @@ class MainWindowUI {
                 this._scriptNode = null;
             }
             if (this._mediaStream) {
+                this._mediaStream.getAudioTracks().forEach((track) => { track.onended = null; });
                 this._mediaStream.getTracks().forEach((track) => track.stop());
                 this._mediaStream = null;
             }

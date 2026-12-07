@@ -26,14 +26,26 @@ const CUES = new RegExp('\\b(' + [
   'are you', 'were you', 'imagine', 'suppose', 'calculate', 'estimate', 'talk (me|us) through', 'share'
 ].join('|') + ')\\b', 'i');
 
-/** true = worth an LLM call; false = clearly not a question to the user. */
-function looksLikeQuestion(text) {
-  const raw = String(text || '').trim();
+// While the user is answering, the mic hears HIM. Only a real question ("?") or a direct
+// request to him ("cuéntame…", "tell me…") counts then; "cómo", "when" or a long sentence is his answer.
+const ASKS_USER = new RegExp('\\b(' + [
+  'cuentame', 'cuentanos', 'hablame', 'hablanos', 'explica(me|nos)', 'describe(me|nos)', 'dime', 'imagina', 'supon',
+  'calcula', 'podrias', 'puedes', 'sabrias', 'tell (me|us)', 'walk (me|us) through', 'talk (me|us) through',
+  'explain', 'describe', 'give me', 'could you', 'can you', 'would you', 'imagine', 'suppose', 'calculate'
+].join('|') + ')\\b', 'i');
+// Tag questions the user says while talking ("…, ¿no?", "right?") are not questions to him
+const TAG_Q = /[,\s]*[¿]?\s*(no|sabes|vale|verdad|me explico|right|you know|okay|ok)\s*[?？]/gi;
+
+/** true = worth an LLM call; false = clearly not a question to the user.
+ *  userTurn: an answer is on screen and the user is likely saying it, so be strict. */
+function looksLikeQuestion(text, { userTurn = false } = {}) {
+  const raw = String(text || '').replace(userTurn ? TAG_Q : /$^/, '.').trim();
   if (!raw) return false;
   const plain = strip(raw.toLowerCase());
   const rest = plain.replace(/[¿?¡!.,;:…"'()-]/g, ' ').replace(SMALL_TALK, ' ').trim();
   if (!rest) return false; // nothing but greetings / "can you hear me?" / fillers
   const words = rest.split(/\s+/).length;
+  if (userTurn) return (/[?？]/.test(raw) && words >= 2) || ASKS_USER.test(plain);
   if (/[?？]/.test(raw)) return words >= 1;
   if (CUES_ACCENTED.test(raw) || CUES.test(plain)) return true;
   // A case with numbers, or a long statement without punctuation: let the model decide.
@@ -101,6 +113,20 @@ if (require.main === module) {
   for (const [t, want] of cases) {
     const got = looksLikeQuestion(t);
     if (got !== want) { bad++; console.log('FAIL', JSON.stringify(t), 'got', got); }
+  }
+  // While the user answers: his own sentences are not questions, the interviewer's follow-ups are
+  for (const [t, want] of [
+    ['Pues mira, lo que más me atrae es cómo se combinan el análisis y la negociación.', false],
+    ['En la universidad he visto que me encanta trabajar con modelos de valoración y con equipos bajo presión, y quiero aprender de gente muy buena.', false],
+    ['When I was at IE I learned how to work in a team.', false],
+    ['Y eso me ayudó mucho, ¿no?', false],
+    ['That was the hardest part, you know?', false],
+    ['¿Y qué harías si tu modelo tiene un error el día antes de la entrega?', true],
+    ['Cuéntame más sobre ese proyecto.', true],
+    ['Walk me through how you built it.', true],
+    ['What did you learn from it?', true]
+  ]) {
+    if (looksLikeQuestion(t, { userTurn: true }) !== want) { bad++; console.log('FAIL userTurn', JSON.stringify(t)); }
   }
   console.log(bad ? `${bad} failed` : `all ${cases.length} passed`);
   process.exit(bad ? 1 : 0);

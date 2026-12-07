@@ -446,6 +446,8 @@ class ApplicationController {
       "CommandOrControl+,": () => windowManager.showSettings(),
       "Alt+A": () => windowManager.toggleInteraction(),
       "Alt+R": () => this.toggleSpeechRecognition(),
+      // Stop the answer being written (or undo one that just replaced the previous): the card handles it
+      "Alt+X": () => windowManager.broadcastToAllWindows("stop-answer-key", {}),
       "CommandOrControl+Shift+T": () => windowManager.forceAlwaysOnTopForAllWindows(),
       "CommandOrControl+Shift+Alt+T": () => {
         const results = windowManager.testAlwaysOnTopForAllWindows();
@@ -568,6 +570,15 @@ class ApplicationController {
 
     ipcMain.handle("practice-toggle", (_event, opts) => practice.toggle(opts || {}));
     ipcMain.handle("practice-next", () => practice.next());
+    ipcMain.handle("stop-answer", (_event, undo) => this.stopAnswer(undo));
+    // The card saw the mic die (hung getUserMedia, ended track, perfect silence): kill Chromium's
+    // audio process; Chromium starts a fresh one on the next getUserMedia.
+    ipcMain.handle("reset-audio", (_event, reason) => {
+      const audio = app.getAppMetrics().find((p) => /audio/i.test(p.serviceName || p.name || ""));
+      logger.warn("Microphone stalled: restarting the audio process", { reason, pid: audio && audio.pid });
+      if (audio) { try { process.kill(audio.pid, "SIGKILL"); } catch (_) { /* already gone */ } }
+      return !!audio;
+    });
 
     // Also handle direct send events for fallback
     ipcMain.on("start-speech-recognition", () => {
@@ -1525,6 +1536,7 @@ class ApplicationController {
     // bubble the streaming start event created; otherwise a total failure
     // leaves an empty streamed bubble stranded next to the fallback message.
     let messageId = null;
+    let ctrl = null;
     try {
       // Validate input text
       if (!text || typeof text !== 'string' || text.trim().length === 0) {
@@ -1549,7 +1561,7 @@ class ApplicationController {
         return;
       }
       // Greetings, "¿me oyes?", fillers: answered locally with nothing (Groq allows 8k tokens/min).
-      const isQuestion = looksLikeQuestion(cleanText);
+      const isQuestion = looksLikeQuestion(cleanText, { userTurn: this.isUserTurn() });
       practice.onQuestion(cleanText, { skipped: !isQuestion });
       if (!isQuestion) {
         this._llmSkipped = (this._llmSkipped || 0) + 1;
@@ -1573,6 +1585,7 @@ class ApplicationController {
       // the UI never duplicates or interleaves concurrent responses.
       this._responseSeq = (this._responseSeq || 0) + 1;
       messageId = `tr-${Date.now()}-${this._responseSeq}`;
+      ctrl = this._answerCtrl = new AbortController();
       this.sendToVoiceResponseWindows("transcription-llm-response-start", {
         messageId,
         skill: this.activeSkill,
@@ -1584,13 +1597,16 @@ class ApplicationController {
         sessionHistory.recent,
         needsProgrammingLanguage ? this.codingLanguage : null,
         (delta) => {
+          if (ctrl.signal.aborted) return;
           practice.onFirstWord();
           this.sendToVoiceResponseWindows("transcription-llm-response-chunk", {
             messageId,
             delta
           });
-        }
+        },
+        ctrl.signal
       );
+      if (ctrl.signal.aborted) return; // stopped (the Gemini path can't be cut mid-way)
       llmResult.metadata = { ...llmResult.metadata, messageId };
       practice.onAnswer(llmResult.response);
       if (!isNoAnswer(llmResult.response)) this.rememberAnswer(llmResult.response);
@@ -1621,6 +1637,10 @@ class ApplicationController {
       });
 
     } catch (error) {
+      if (ctrl && ctrl.signal.aborted) {
+        logger.info("Answer stopped by the user", { text: text.slice(0, 80) });
+        return;
+      }
       logger.error("Transcription LLM processing failed", {
         error: error.message,
         errorStack: error.stack,
@@ -1694,6 +1714,27 @@ class ApplicationController {
   // Last two answers on screen, so the user reading them aloud isn't taken for a new question
   rememberAnswer(text) {
     this._recentAnswers = [text, ...(this._recentAnswers || [])].slice(0, 2);
+    this._lastAnswerAt = Date.now();
+  }
+
+  // After an answer the user is speaking it: for a while only clear questions get a new card.
+  // ponytail: fixed 90 s window; a real speaker split (mic vs call audio) would make it exact.
+  isUserTurn() {
+    return Date.now() - (this._lastAnswerAt || 0) < 90000;
+  }
+
+  // Stop button / ⌥X: cut the answer being written, or (undo) forget the one that just replaced
+  // the previous card. Words already heard are dropped so they don't come back as a question.
+  stopAnswer(undo) {
+    clearTimeout(this._utteranceTimer);
+    this._utteranceTimer = null;
+    this._utteranceBuffer = "";
+    if (this._answerCtrl && !this._answerCtrl.signal.aborted && this._utteranceDispatchInFlight) {
+      this._answerCtrl.abort();
+    } else if (undo && this._recentAnswers) {
+      this._recentAnswers.shift();
+    }
+    return true;
   }
 
   broadcastLLMSuccess(llmResult) {

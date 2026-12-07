@@ -257,6 +257,16 @@
           text-overflow: ellipsis;
       }
 
+      /* Stop (while an answer is being written) / Undo (for a few seconds after it replaced the last one) */
+      .stop-btn {
+          margin-left: 8px; flex-shrink: 0; height: 20px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px;
+          font: inherit; font-size: 11px; color: var(--text); background: rgba(237, 238, 242, 0.08);
+          border: 1px solid var(--edge-soft); border-radius: 6px; cursor: pointer;
+      }
+      .stop-btn:hover { background: rgba(237, 238, 242, 0.16); }
+      .stop-btn[hidden] { display: none; }
+      .stop-btn kbd { font: inherit; color: var(--faint); }
+
       /* Live words: three lines tall at most, newest at the bottom, older ones fade out on top */
       .live {
           margin-top: 6px;
@@ -506,6 +516,7 @@
                 <span class="stage-dot" aria-hidden="true"></span>
                 <span class="stage-label" id="stageLabel">Listening</span>
                 <span class="stage-note" id="stageNote"></span>
+                <button class="stop-btn" id="stopBtn" type="button" hidden title="Not for you? Stop it and keep the previous answer (⌥X)"><span id="stopLabel">Stop</span><kbd>⌥X</kbd></button>
             </div>
             <div class="live" id="live" aria-live="off"></div>
             <div class="pending-q" id="pendingQ"></div>
@@ -687,6 +698,8 @@
                     streamId = data && data.messageId;
                     streamBuf = '';
                     streamQ = (data && data.question) || heardText;
+                    prevCard = { answer: lastAnswer, asked: askedEl.textContent };
+                    showStop('stop');
                     heardText = '';
                     busy = true;
                     hideWordsUpTo(); // those words are now the question line; new ones start fresh
@@ -717,9 +730,42 @@
                     if (!data || data.messageId !== streamId) return;
                     busy = false;
                     if (isNoAnswer(data.response)) restoreView();
+                    showStop(!isNoAnswer(data.response) && prevCard && prevCard.answer ? 'undo' : null);
                     setPending(heardText);
                     setStage(heardText ? 'heard' : (isRecording ? 'listening' : 'paused'));
                 });
+
+                // Someone said something that wasn't for you: drop the new answer, the previous card comes back
+                const stopBtn = document.getElementById('stopBtn');
+                let prevCard = null, undoTimer = 0;
+                function showStop(mode) {
+                    clearTimeout(undoTimer);
+                    stopBtn.hidden = !mode;
+                    stopBtn.dataset.mode = mode || '';
+                    document.getElementById('stopLabel').textContent = mode === 'undo' ? 'Undo' : 'Stop';
+                    if (mode === 'undo') undoTimer = setTimeout(() => showStop(null), 10000);
+                    fitWindow();
+                }
+                function stopAnswer() {
+                    const mode = stopBtn.dataset.mode;
+                    if (!mode) return;
+                    window.electronAPI.stopAnswer(mode === 'undo');
+                    streamId = null; busy = false; heardText = '';
+                    if (streamFrame) { cancelAnimationFrame(streamFrame); streamFrame = 0; }
+                    if (prevCard && prevCard.answer) {
+                        askedFor = prevCard.asked;
+                        displayResponse({ content: prevCard.answer });
+                    } else {
+                        lastAnswer = ''; askedEl.textContent = '';
+                        restoreView();
+                    }
+                    hideWordsUpTo();
+                    setPending('');
+                    showStop(null);
+                    setStage(isRecording ? 'listening' : 'paused');
+                }
+                stopBtn.addEventListener('click', stopAnswer);
+                window.electronAPI.receive('stop-answer-key', stopAnswer);
                 window.electronAPI.receive('llm-restore', () => restoreView());
 
                 // Practice mode (··· menu): question being read + timings of the last round
@@ -849,6 +895,7 @@
         if (window.electronAPI && window.electronAPI.onAppReset) {
             window.electronAPI.onAppReset(() => {
                 lastAnswer = ''; heardText = ''; askedFor = ''; busy = false;
+                document.getElementById('stopBtn').hidden = true;
                 hideWordsUpTo();
                 askedEl.textContent = '';
                 setPending('');

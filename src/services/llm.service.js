@@ -990,7 +990,7 @@ class LLMService {
    * {response, metadata} shape. Falls back to the non-streaming path on any
    * streaming failure so reliability is never worse than before.
    */
-  async processTranscriptionWithIntelligentResponseStream(text, activeSkill, sessionMemory = [], programmingLanguage = null, onDelta = null) {
+  async processTranscriptionWithIntelligentResponseStream(text, activeSkill, sessionMemory = [], programmingLanguage = null, onDelta = null, signal = null) {
     if (!this.isInitialized) {
       throw new Error('No Groq API key: add your free key in the ··· menu');
     }
@@ -1008,7 +1008,7 @@ class LLMService {
       };
       // Groq answers in ~0.6 s vs ~12 s for Gemini on this key; Gemini stays as the fallback below.
       const fullText = process.env.GROQ_API_KEY
-        ? await this._groqCallAnswer(geminiRequest, programmingLanguage, emit)
+        ? await this._groqCallAnswer(geminiRequest, programmingLanguage, emit, signal)
         : await this.executeStreamingRequest(geminiRequest, emit);
 
       const finalResponse = programmingLanguage
@@ -1035,6 +1035,7 @@ class LLMService {
         }
       };
     } catch (error) {
+      if (signal?.aborted) throw error; // the user pressed Stop: no fallback answer
       logger.warn('Streaming transcription failed, falling back to non-streaming', {
         error: error.message,
         requestId: this.requestCount
@@ -1046,7 +1047,7 @@ class LLMService {
   }
 
   /** Live-call answer via Groq (OpenAI-compatible SSE stream). Reuses the Gemini request's history. */
-  async _groqCallAnswer(geminiRequest, programmingLanguage, onDelta) {
+  async _groqCallAnswer(geminiRequest, programmingLanguage, onDelta, signal = null) {
     const turns = geminiRequest.contents.map((c) => ({
       role: c.role === 'model' ? 'assistant' : 'user',
       content: (c.parts || []).map((p) => p.text || '').join('').trim()
@@ -1060,12 +1061,12 @@ class LLMService {
       && !(t.role === 'user' && question.content.includes(t.content))).slice(-4);
     const messages = [{ role: 'system', content: callSystem(question.content) + codeNote(programmingLanguage) }, ...history, question];
     try {
-      return await this._groqStream({ model: 'openai/gpt-oss-120b', reasoning_effort: 'low', messages }, onDelta);
+      return await this._groqStream({ model: 'openai/gpt-oss-120b', reasoning_effort: 'low', messages }, onDelta, signal);
     } catch (e) {
       // gpt-oss-120b: 8k tokens/min, 1k requests/day. qwen has its own limits, so try it before Gemini.
       if (!/^Groq 429/.test(e.message)) throw e;
       logger.warn('gpt-oss-120b rate-limited, answering with qwen', { error: e.message });
-      return this._groqStream({ model: 'qwen/qwen3.8-27b', reasoning_effort: 'none', messages }, onDelta);
+      return this._groqStream({ model: 'qwen/qwen3.8-27b', reasoning_effort: 'none', messages }, onDelta, signal);
     }
   }
 
@@ -1082,13 +1083,13 @@ class LLMService {
   }
 
   /** OpenAI-style streaming chat call to Groq; emits deltas, returns the trimmed full text. */
-  async _groqStream(body, onDelta) {
+  async _groqStream(body, onDelta, signal = null) {
     const t0 = Date.now();
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...body, stream: true }),
-      signal: AbortSignal.timeout(20000)
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(20000)]) : AbortSignal.timeout(20000)
     });
     if (!res.ok) {
       throw new Error(`Groq ${res.status}: ${(await res.text()).slice(0, 200)}`);

@@ -6,9 +6,11 @@ A small panel for macOS that listens to your call or interview and writes an ans
 - Detects questions and answers them in English or Spanish, first line ready to read aloud.
 - Uses your own profile (CV or a few lines about you) for "tell me about yourself" questions. Without one, personal answers get `[your example]` placeholders instead of invented facts.
 - Knows what the call is about: add the job post, company notes, a case, the agenda or slides (PDF, Word, PowerPoint, text) from the ··· menu, or drop files or copied text on the panel. Answers use their names and numbers. Short documents go in whole; long ones are cut to the passages that match each question.
+- Gives you time to answer: while you speak, only a real question from the other person replaces the card.
+- Stop / Undo (⌥X): someone said something that wasn't for you? Cut the new answer and get the previous one back.
 - ⌘⇧S reads a question on your screen (needs Screen Recording permission).
 
-**Download:** [Interviewer-Helper-1.1.1.pkg](https://github.com/nachoie123/interviewer-helper/releases/latest) for Apple Silicon Macs. Signed and notarized. Free.
+**Download:** [Interviewer-Helper-1.3.0.pkg](https://github.com/nachoie123/interviewer-helper/releases/latest) for Apple Silicon Macs. Signed and notarized. Free.
 
 ## What you need
 
@@ -21,6 +23,7 @@ To answer, the app sends Groq the audio of each sentence, your profile, the docu
 | Keys | Action |
 | --- | --- |
 | ⌥R | Pause / resume listening |
+| ⌥X | Stop the answer being written / undo the last one |
 | ⌘⇧S | Screenshot and answer |
 | ⌘⇧V | Show / hide |
 | ⌘⇧C | Transcript |

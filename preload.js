@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   startSpeechRecognition: () => ipcRenderer.invoke('start-speech-recognition'),
   stopSpeechRecognition: () => ipcRenderer.invoke('stop-speech-recognition'),
   sendAudioChunk: (buffer) => ipcRenderer.send('audio-chunk', { buffer }),
+  resetAudio: (reason) => ipcRenderer.invoke('reset-audio', reason),
   getSpeechAvailability: () => ipcRenderer.invoke('get-speech-availability'),
   
   // Window management
@@ -135,6 +136,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Practice mode (··· menu): opts.inject feeds the voice in as PCM instead of playing it (tests)
   practiceToggle: (opts) => ipcRenderer.invoke('practice-toggle', opts),
   practiceNext: () => ipcRenderer.invoke('practice-next'),
+  stopAnswer: (undo) => ipcRenderer.invoke('stop-answer', !!undo),
 
   // Generic receive method
   receive: (channel, callback) => ipcRenderer.on(channel, callback),
